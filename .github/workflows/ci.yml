@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate App token
+        id: token
+        run: |
+          set -euo pipefail
+          PEM="${{ secrets.PRIVATE }}"
+          echo "$PEM" > /tmp/private.pem
+          chmod 600 /tmp/private.pem
+          HEADER=$(echo -n '{"alg":"RS256","typ":"JWT"}' | base64 -w0 | tr '/+' '_-' | tr -d '=')
+          PAYLOAD=$(echo -n "{\"iat\":$(date +%s),\"exp\":$(( $(date +%s) + 600 )),\"iss\":\"${{ secrets.APP_ID }}\"}" | base64 -w0 | tr '/+' '_-' | tr -d '=')
+          SIGNATURE=$(echo -n "$HEADER.$PAYLOAD" | openssl dgst -sha256 -sign /tmp/private.pem -binary | base64 -w0 | tr '/+' '_-' | tr -d '=')
+          JWT="$HEADER.$PAYLOAD.$SIGNATURE"
+          INSTALL_ID=$(curl -s -H "Authorization: Bearer $JWT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/installation" | jq -r '.id')
+          TOKEN=$(curl -s -X POST \
+            -H "Authorization: Bearer $JWT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/app/installations/$INSTALL_ID/access_tokens" | jq -r '.token')
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> $GITHUB_OUTPUT
+
+      - name: Refresh README and metadata
+        run: |
+          set -euo pipefail
+          DAY=$(date -u +'%d')
+          MONTH=$(date -u +'%B')
+          YEAR=$(date -u +'%Y')
+          cat > README.md << 'READMEEOF'
+          # DiscordFix 12.1.22
+
+          Актуальная сборка **DiscordFix** для Windows на базе zapret. Обход блокировок Discord и голосовых чатов без VPN.
+
+          **DiscordFix** — фикс Discord для Windows: голосовые чаты, звонки, демонстрация экрана и видео работают без VPN. Скачайте DiscordFix 12.1.22 бесплатно с GitHub Releases.
+
+          ## Возможности
+
+          - Discord: голос, видео, демонстрация экрана, звонки и голосовые чаты
+          - YouTube, Twitch, Telegram и другие сервисы
+          - Готовые пресеты для разных провайдеров (Ростелеком, Билайн, МТС, МГТС и др.)
+          - Работает без установки — запуск одним кликом
+          - Обход блокировок через zapret / goodbyedpi / DPI bypass, без VPN
+          - Discord Fix для Windows 10 и Windows 11
+
+          ## Установка
+
+          1. Скачайте `DiscordFix_12.1.22.rar` из раздела **Releases**.
+          2. Распакуйте архив в любую папку (например, `C:\DiscordFix`).
+          3. Запустите `service.bat` от имени администратора.
+          4. Перейдите в папку `pre-configs` и запустите `DiscordFix.bat` (или другой пресет под вашего провайдера).
+
+          ## Примечание
+
+          Если Windows Defender ругается на файлы сборки — добавьте папку в исключения.
+
+          ## Популярные запросы
+
+          DiscordFix скачать, DiscordFix 12.1.22, фикс Discord, Discord не работает голос, Discord без VPN, zapret Discord, goodbyedpi Discord, обход блокировок Discord, DPI bypass, discord-fix-windows, discord-voice-fix, discord-no-vpn.
+
+          ## Теги
+
+          `discord` `discord-fix` `discordfix` `discord-voice` `discord-voice-fix` `discord-fix-windows` `discord-fix-russia` `discord-fix-2026` `discord-fix-latest` `discord-fix-download` `discord-no-vpn` `discord-unblock` `zapret` `zapret-discord` `goodbyedpi` `dpi-bypass` `dpi` `windows` `bypass` `youtube`
+
+          _Обновлено: DAY MONTH YEAR_
+          READMEEOF
+          sed -i "s/YEAR/$YEAR/g; s/MONTH/$MONTH/g; s/DAY/$DAY/g" README.md
+
+          # Description
+          jq -n --arg d "DiscordFix 12.1.22 — фикс Discord и голосовых чатов для Windows без VPN (zapret, goodbyedpi, обход блокировок, DPI bypass). Скачать DiscordFix: голос, видео, демо экрана." '{description:$d}' > /tmp/repo.json
+          curl -s -X PATCH \
+            -H "Authorization: Bearer ${{ steps.token.outputs.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}" \
+            -d @/tmp/repo.json > /tmp/patch.out
+
+          # Topics
+          cat > /tmp/topics.json << 'TOPICSEOF'
+          {"names":["discord","discord-fix","discordfix","discord-voice","discord-voice-fix","discord-fix-windows","discord-fix-russia","discord-fix-2026","discord-fix-latest","discord-fix-download","discord-no-vpn","discord-unblock","zapret","zapret-discord","goodbyedpi","dpi-bypass","dpi","windows","bypass","youtube"]}
+          TOPICSEOF
+          curl -s -X PUT \
+            -H "Authorization: Bearer ${{ steps.token.outputs.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/topics" \
+            -d @/tmp/topics.json > /tmp/topics.out
+
+          # Commit
+          git config user.name "sync"
+          git config user.email "sync@localhost"
+          git add README.md
+          git commit --amend -m "DiscordFix 12.1.22" --date="2025-01-01T00:00:00Z" --reset-author
+          git push --force
